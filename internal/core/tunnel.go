@@ -28,6 +28,19 @@ type tunnelSession = struct {
 	fromSNIProxy           bool
 }
 
+func (s *Server) dialInTunnel(ts *tunnelSession) bool {
+	if ts.dstConn != nil {
+		return true
+	}
+	var err error
+	ts.dstConn, err = s.dialer.DialTimeout(ts.target, ts.port, ts.p.ConnectTimeout, ts.p.DialDelay)
+	if err == nil {
+		return true
+	}
+	ts.logger.Error("Connection to ", ts.oldTarget, " failed: ", err)
+	return false
+}
+
 func (s *Server) handleTunnel(ts *tunnelSession) {
 	closeConns := deferred(func() {
 		ts.cliConn.Close()
@@ -37,14 +50,9 @@ func (s *Server) handleTunnel(ts *tunnelSession) {
 	})
 	defer closeConns.do()
 
-	var err error
 	if ts.p.Mode == ModeRaw {
-		if ts.dstConn == nil {
-			ts.dstConn, err = s.dialer.DialTimeout(ts.target, ts.port, ts.p.ConnectTimeout, ts.p.DialDelay)
-			if err != nil {
-				ts.logger.Error("Connection to ", ts.oldTarget, " failed: ", err)
-				return
-			}
+		if !s.dialInTunnel(ts) {
+			return
 		}
 	} else {
 		br := bufio.NewReader(ts.cliConn)
@@ -76,6 +84,9 @@ func (s *Server) handleTunnel(ts *tunnelSession) {
 			}
 		} else {
 			ts.logger.Info("Unknown protocol")
+			if !s.dialInTunnel(ts) {
+				return
+			}
 		}
 		if !drainBuffered(ts.logger, br, ts.dstConn) {
 			return
@@ -98,8 +109,6 @@ func (s *Server) handleHTTP(ts *tunnelSession, req *http.Request) (ok bool) {
 	}
 	ts.logger.Info("host=", host, " method=", req.Method, " url=", req.URL)
 
-	var err error
-
 	if ts.p.HttpStatus != 0 && ts.p.HttpStatus != unsetInt {
 		statusLine := strconv.Itoa(ts.p.HttpStatus) + " " + http.StatusText(ts.p.HttpStatus)
 		resp := &http.Response{
@@ -115,33 +124,30 @@ func (s *Server) handleHTTP(ts *tunnelSession, req *http.Request) (ok bool) {
 		if ts.p.HttpStatus == 301 || ts.p.HttpStatus == 302 {
 			resp.Header.Set("Location", "https://"+host+req.URL.RequestURI())
 		}
-		if err = resp.Write(ts.cliConn); err != nil {
+		if err := resp.Write(ts.cliConn); err != nil {
 			ts.logger.Error("Send ", ts.p.HttpStatus, ": ", err)
 		} else {
 			ts.logger.Info("Sent ", statusLine)
 		}
 		return
 	}
-	if ts.dstConn == nil {
-		ts.dstConn, err = s.dialer.DialTimeout(ts.target, ts.port, ts.p.ConnectTimeout, ts.p.DialDelay)
-		if err != nil {
-			ts.logger.Error("Connection to ", ts.oldTarget, " failed: ", err)
-			resp := &http.Response{
-				Status:        status502,
-				StatusCode:    502,
-				Proto:         req.Proto,
-				ProtoMajor:    1,
-				ProtoMinor:    1,
-				Header:        make(http.Header),
-				ContentLength: 0,
-				Close:         true,
-			}
-			if err = resp.Write(ts.cliConn); err != nil {
-				ts.logger.Debug("Failed to send 502: ", err)
-			}
-			return
+
+	if !s.dialInTunnel(ts) {
+		if err := (&http.Response{
+			Status:        status502,
+			StatusCode:    502,
+			Proto:         req.Proto,
+			ProtoMajor:    1,
+			ProtoMinor:    1,
+			Header:        make(http.Header),
+			ContentLength: 0,
+			Close:         true,
+		}).Write(ts.cliConn); err != nil {
+			ts.logger.Debug("Failed to send 502: ", err)
 		}
+		return
 	}
+
 	if err := req.Write(ts.dstConn); err != nil {
 		ts.logger.Error("Forward HTTP request: ", err)
 		return
@@ -267,12 +273,8 @@ func (s *Server) handleTLS(ts *tunnelSession, recordLen int, br *bufio.Reader) (
 		}
 	}
 
-	if ts.dstConn == nil {
-		ts.dstConn, err = s.dialer.DialTimeout(ts.target, ts.port, ts.p.ConnectTimeout, ts.p.DialDelay)
-		if err != nil {
-			ts.logger.Error("Connection to ", ts.oldTarget, " failed: ", err)
-			return
-		}
+	if !s.dialInTunnel(ts) {
+		return
 	}
 	if mode == ModeUnset {
 		mode = ts.p.Mode
