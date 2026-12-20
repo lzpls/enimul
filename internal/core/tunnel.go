@@ -2,13 +2,13 @@ package core
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
-	"strconv"
 
 	"github.com/lzpls/enimul/internal/buffer"
 	"github.com/lzpls/enimul/internal/dial"
@@ -28,7 +28,7 @@ type tunnelSession = struct {
 	fromSNIProxy           bool
 }
 
-func (s *Server) dialInTunnel(ts *tunnelSession) bool {
+func (s *Server) dialInTunnel(ts *tunnelSession) (ok bool) {
 	if ts.dstConn != nil {
 		return true
 	}
@@ -77,9 +77,7 @@ func (s *Server) handleTunnel(ts *tunnelSession) {
 			"GET ", "POST ", "HEAD ", "PUT ", "DELETE ",
 			"OPTIONS ", "TRACE ", "PATCH ",
 		) {
-			if req, err := http.ReadRequest(br); err != nil {
-				ts.logger.Error("Trying parsing HTTP: ", err)
-			} else if !s.handleHTTP(ts, req) {
+			if !s.handleHTTP(ts, br) {
 				return
 			}
 		} else {
@@ -97,62 +95,104 @@ func (s *Server) handleTunnel(ts *tunnelSession) {
 	forwardTCP(ts.logger, ts.cliConn, ts.dstConn, ts.originHost)
 }
 
-func (s *Server) handleHTTP(ts *tunnelSession, req *http.Request) (ok bool) {
-	defer req.Body.Close()
-
-	host := req.Host
-	if host == "" {
-		host = req.URL.Host
-		if host == "" {
-			host = ts.originHost
-		}
+func (s *Server) handleHTTP(ts *tunnelSession, br *bufio.Reader) (ok bool) {
+	intercept := ts.p.HttpStatus != 0 && ts.p.HttpStatus != unsetInt
+	rawReq, host, requestURI, err := readRawHTTPRequest(br, 64<<10, intercept)
+	if err != nil {
+		ts.logger.Error("Read raw HTTP request: ", err)
+		return false
 	}
-	ts.logger.Info("host=", host, " method=", req.Method, " url=", req.URL)
 
-	if ts.p.HttpStatus != 0 && ts.p.HttpStatus != unsetInt {
-		statusLine := strconv.Itoa(ts.p.HttpStatus) + " " + http.StatusText(ts.p.HttpStatus)
-		resp := &http.Response{
-			Status:        statusLine,
-			StatusCode:    ts.p.HttpStatus,
-			Proto:         req.Proto,
-			ProtoMajor:    1,
-			ProtoMinor:    1,
-			Header:        make(http.Header),
-			ContentLength: 0,
-			Close:         true,
-		}
-		if ts.p.HttpStatus == 301 || ts.p.HttpStatus == 302 {
-			resp.Header.Set("Location", "https://"+host+req.URL.RequestURI())
-		}
-		if err := resp.Write(ts.cliConn); err != nil {
-			ts.logger.Error("Send ", ts.p.HttpStatus, ": ", err)
-		} else {
-			ts.logger.Info("Sent ", statusLine)
-		}
-		return
+	evalHost := host
+	if evalHost == "" {
+		evalHost = ts.originHost
 	}
+
+	if intercept {
+		status := ts.p.HttpStatus
+		ts.logger.Info("HTTP intercept host=", evalHost, " status=", status)
+		statusText := http.StatusText(status)
+		if statusText == "" {
+			statusText = "Unknown"
+		}
+		var resp string
+		switch ts.p.HttpStatus {
+		case 301, 302:
+			resp = F.Concat("HTTP/1.1 ", status, " ", statusText, "\r\nLocation: https://", host, requestURI, "\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+		default:
+			resp = F.Concat("HTTP/1.1 ", status, " ", statusText, "\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+		}
+		ts.cliConn.Write([]byte(resp))
+		return false
+	}
+
+	ts.logger.Info("HTTP forward host=", evalHost)
 
 	if !s.dialInTunnel(ts) {
-		if err := (&http.Response{
-			Status:        status502,
-			StatusCode:    502,
-			Proto:         req.Proto,
-			ProtoMajor:    1,
-			ProtoMinor:    1,
-			Header:        make(http.Header),
-			ContentLength: 0,
-			Close:         true,
-		}).Write(ts.cliConn); err != nil {
-			ts.logger.Debug("Failed to send 502: ", err)
-		}
-		return
+		ts.cliConn.Write([]byte("HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"))
+		return false
 	}
 
-	if err := req.Write(ts.dstConn); err != nil {
-		ts.logger.Error("Forward HTTP request: ", err)
-		return
+	if _, err := ts.dstConn.Write(rawReq); err != nil {
+		ts.logger.Error("Forward raw HTTP request: ", err)
+		return false
 	}
+
 	return true
+}
+
+func readRawHTTPRequest(br *bufio.Reader, maxHeaderSize int, intercept bool) (
+	rawHeader []byte, host string, requestURI string, err error,
+) {
+	var buf bytes.Buffer
+	for {
+		line, err := br.ReadSlice('\n')
+		if err != nil {
+			return nil, "", "", err
+		}
+		buf.Write(line)
+		if buf.Len() > maxHeaderSize {
+			return nil, "", "", E.New("http header too large")
+		}
+		b := buf.Bytes()
+		if len(b) >= 4 && bytes.HasSuffix(b, []byte("\r\n\r\n")) {
+			break
+		}
+		if len(b) >= 2 && bytes.HasSuffix(b, []byte("\n\n")) {
+			break
+		}
+	}
+
+	rawHeader = buf.Bytes()
+
+	lowerHeader := bytes.ToLower(rawHeader)
+	hostIdx := bytes.Index(lowerHeader, []byte("host:"))
+	if hostIdx != -1 {
+		start := hostIdx + 5
+		for start < len(rawHeader) && (rawHeader[start] == ' ' || rawHeader[start] == '\t') {
+			start++
+		}
+		end := start
+		for end < len(rawHeader) && rawHeader[end] != '\r' && rawHeader[end] != '\n' {
+			end++
+		}
+		host = string(bytes.TrimSpace(rawHeader[start:end]))
+	}
+
+	if intercept {
+		firstLineEnd := bytes.Index(rawHeader, []byte("\r\n"))
+		if firstLineEnd == -1 {
+			firstLineEnd = bytes.Index(rawHeader, []byte("\n"))
+		}
+		if firstLineEnd > 0 {
+			parts := bytes.SplitN(rawHeader[:firstLineEnd], []byte(" "), 3)
+			if len(parts) >= 2 {
+				requestURI = string(parts[1])
+			}
+		}
+	}
+
+	return rawHeader, host, requestURI, nil
 }
 
 func (s *Server) handleTLS(ts *tunnelSession, recordLen int, br *bufio.Reader) (ok bool) {
