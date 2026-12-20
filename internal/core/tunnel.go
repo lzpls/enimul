@@ -288,11 +288,10 @@ func (s *Server) handleTLS(ts *tunnelSession, recordLen int, br *bufio.Reader) (
 		}
 		ts.logger.Info("Sent ClientHello directly")
 	case ModeTLSRF:
-		err = sendRecords(ts.dstConn, record, sniStart, sniLen,
+		if err = sendRecords(ts.dstConn, record, sniStart, sniLen,
 			ts.p.NumRecords, ts.p.NumSegments, ts.p.MinorVer,
 			ts.p.OOB.IsTrue(), ts.p.OOBEx.IsTrue(),
-			ts.p.WaitForAck.IsTrue(), ts.p.SendInterval)
-		if err != nil {
+			ts.p.WaitForAck.IsTrue(), ts.p.SendInterval); err != nil {
 			ts.logger.Error("TLS fragment: ", err)
 			return
 		}

@@ -23,13 +23,13 @@ import (
 )
 
 type ttlProbeManager struct {
-	dialer          *dial.Dialer
-	calcTTL         func(int) (int, error)
-	ttlCache        *freelru.ShardedLRU[netip.Addr, int]
-	ttlProbingGroup *singleflight.Group[netip.AddrPort, int]
+	dialer        *dial.Dialer
+	calcTTL       func(int) (int, error)
+	ttlCache      *freelru.ShardedLRU[netip.Addr, int]
+	ttlProbeGroup *singleflight.Group[netip.AddrPort, int]
 }
 
-type TTLProbingConfig struct {
+type TTLProbeConfig struct {
 	FakeTTLRules  string `json:"fake_ttl_rules"`
 	SingleFlight  bool   `json:"singleflight"`
 	DisableCache  bool   `json:"disable_cache"`
@@ -41,7 +41,7 @@ func buildHashFunc[K comparable]() freelru.HashKeyCallback[K] {
 	return func(k K) uint32 { return uint32(maphash.Comparable(seed, k)) }
 }
 
-func newTTLDesyncManager(conf *TTLProbingConfig, dialer *dial.Dialer) (*ttlProbeManager, error) {
+func newTTLProbeManager(conf *TTLProbeConfig, dialer *dial.Dialer) (*ttlProbeManager, error) {
 	m := &ttlProbeManager{dialer: dialer}
 	var err error
 	if m.calcTTL, err = genTTLCalcFunc(conf.FakeTTLRules); err != nil {
@@ -57,7 +57,7 @@ func newTTLDesyncManager(conf *TTLProbingConfig, dialer *dial.Dialer) (*ttlProbe
 		}
 	}
 	if conf.SingleFlight {
-		m.ttlProbingGroup = new(singleflight.Group[netip.AddrPort, int])
+		m.ttlProbeGroup = new(singleflight.Group[netip.AddrPort, int])
 	}
 	return m, nil
 }
@@ -163,8 +163,8 @@ func (m *ttlProbeManager) getMinimumReachableTTL(addr netip.AddrPort, maxTTL, at
 
 	ttl := -1
 	var err error
-	if m.ttlProbingGroup != nil {
-		ttl, err, _ = m.ttlProbingGroup.Do(addr, func() (int, error) {
+	if m.ttlProbeGroup != nil {
+		ttl, err, _ = m.ttlProbeGroup.Do(addr, func() (int, error) {
 			return m.probeMinimumReachableTTL(addr, maxTTL, attempts, dialTimeout, cacheTTL)
 		})
 	} else {

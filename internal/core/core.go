@@ -61,38 +61,38 @@ func (s *Server) Serve() <-chan struct{} {
 }
 
 type Config struct {
-	LogLevel         log.Level                       `json:"log_level"`
-	LogOutput        *string                         `json:"log_output"`
-	Socks5Addr       *string                         `json:"socks5_address"`
-	HttpAddr         *string                         `json:"http_address"`
-	SNIProxyAddr     *string                         `json:"sniproxy_address"`
-	InboundAuth      *InboundAuth                    `json:"inbound_auth"`
-	OutboundBinding  *dial.BindingOption             `json:"outbound_binding"`
-	DNSConfig        *DNSConfig                      `json:"dns"`
-	TTLProbingConfig *TTLProbingConfig               `json:"ttl_probing"`
-	IPPools          map[string]IPPoolOptions        `json:"ip_pools"`
-	Hosts            jsonx.OrderedMap[dial.Dst]      `json:"hosts"`
-	DefaultPolicy    *PolicyOptions                  `json:"default_policy"`
-	DomainPolicies   jsonx.OrderedMap[PolicyOptions] `json:"domain_policies"`
-	IpPolicies       jsonx.OrderedMap[PolicyOptions] `json:"ip_policies"`
+	LogLevel        log.Level                       `json:"log_level"`
+	LogOutput       *string                         `json:"log_output"`
+	Socks5Addr      *string                         `json:"socks5_address"`
+	HttpAddr        *string                         `json:"http_address"`
+	SNIProxyAddr    *string                         `json:"sniproxy_address"`
+	InboundAuth     *InboundAuth                    `json:"inbound_auth"`
+	OutboundBinding *dial.BindingOption             `json:"outbound_binding"`
+	DNSConfig       *DNSConfig                      `json:"dns"`
+	TTLProbeConfig  *TTLProbeConfig                 `json:"ttl_probing"`
+	IPPools         map[string]IPPoolOptions        `json:"ip_pools"`
+	Hosts           jsonx.OrderedMap[dial.Dst]      `json:"hosts"`
+	DefaultPolicy   *PolicyOptions                  `json:"default_policy"`
+	DomainPolicies  jsonx.OrderedMap[PolicyOptions] `json:"domain_policies"`
+	IpPolicies      jsonx.OrderedMap[PolicyOptions] `json:"ip_policies"`
 }
 
 type Builder struct {
-	logLevel         log.Level
-	logOutput        *string
-	socks5Addr       *string
-	httpAddr         *string
-	sniProxyAddr     *string
-	InboundAuth      *InboundAuth
-	outboundBinding  *dial.BindingOption
-	dnsConfig        *DNSConfig
-	ttlProbingConfig *TTLProbingConfig
-	ipPools          map[string]IPPoolOptions
-	hosts            *addrtrie.DomainMatcher[*dial.Dst]
-	defaultPolicy    *Policy
-	domainPolicies   *addrtrie.DomainMatcher[*Policy]
-	ipv4Policies     *addrtrie.IPv4Trie[*Policy]
-	ipv6Policies     *addrtrie.IPv6Trie[*Policy]
+	logLevel        log.Level
+	logOutput       *string
+	socks5Addr      *string
+	httpAddr        *string
+	sniProxyAddr    *string
+	InboundAuth     *InboundAuth
+	outboundBinding *dial.BindingOption
+	dnsConfig       *DNSConfig
+	ttlProbeConfig  *TTLProbeConfig
+	ipPools         map[string]IPPoolOptions
+	hosts           *addrtrie.DomainMatcher[*dial.Dst]
+	defaultPolicy   *Policy
+	domainPolicies  *addrtrie.DomainMatcher[*Policy]
+	ipv4Policies    *addrtrie.IPv4Trie[*Policy]
+	ipv6Policies    *addrtrie.IPv6Trie[*Policy]
 }
 
 func NewBuilder() *Builder {
@@ -100,19 +100,19 @@ func NewBuilder() *Builder {
 	defaultPolicy := new(Policy)
 	defaultPolicy.init()
 	return &Builder{
-		logLevel:         log.LevelInfo,
-		logOutput:        emptyStr,
-		socks5Addr:       emptyStr,
-		httpAddr:         emptyStr,
-		sniProxyAddr:     emptyStr,
-		outboundBinding:  new(dial.BindingOption),
-		dnsConfig:        new(DNSConfig),
-		ttlProbingConfig: new(TTLProbingConfig),
-		hosts:            addrtrie.NewDomainMatcher[*dial.Dst](),
-		defaultPolicy:    defaultPolicy,
-		domainPolicies:   addrtrie.NewDomainMatcher[*Policy](),
-		ipv4Policies:     addrtrie.NewIPv4Trie[*Policy](),
-		ipv6Policies:     addrtrie.NewIPv6Trie[*Policy](),
+		logLevel:        log.LevelInfo,
+		logOutput:       emptyStr,
+		socks5Addr:      emptyStr,
+		httpAddr:        emptyStr,
+		sniProxyAddr:    emptyStr,
+		outboundBinding: new(dial.BindingOption),
+		dnsConfig:       new(DNSConfig),
+		ttlProbeConfig:  new(TTLProbeConfig),
+		hosts:           addrtrie.NewDomainMatcher[*dial.Dst](),
+		defaultPolicy:   defaultPolicy,
+		domainPolicies:  addrtrie.NewDomainMatcher[*Policy](),
+		ipv4Policies:    addrtrie.NewIPv4Trie[*Policy](),
+		ipv6Policies:    addrtrie.NewIPv6Trie[*Policy](),
 	}
 }
 
@@ -203,8 +203,8 @@ func (b *Builder) Merge(cfg *Config) error {
 	if cfg.DNSConfig != nil {
 		b.dnsConfig = cfg.DNSConfig
 	}
-	if cfg.TTLProbingConfig != nil {
-		b.ttlProbingConfig = cfg.TTLProbingConfig
+	if cfg.TTLProbeConfig != nil {
+		b.ttlProbeConfig = cfg.TTLProbeConfig
 	}
 	return nil
 }
@@ -239,7 +239,7 @@ func (b *Builder) Build() (*Server, error) {
 		}
 	}
 
-	ttlProbeManager, err := newTTLDesyncManager(b.ttlProbingConfig, dialer)
+	ttlProbeManager, err := newTTLProbeManager(b.ttlProbeConfig, dialer)
 	if err != nil {
 		return nil, E.WithStr("create ttl probe manager", err)
 	}

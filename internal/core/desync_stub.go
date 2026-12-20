@@ -16,11 +16,11 @@ import (
 var errTTLDNotSupported = E.New("`ttl-d` is not supported on current system")
 
 type (
-	TTLProbingConfig = struct{}
-	ttlProbeManager  struct{}
+	TTLProbeConfig  = struct{}
+	ttlProbeManager struct{}
 )
 
-func newTTLDesyncManager(*TTLProbingConfig, *dial.Dialer) (*ttlProbeManager, error) {
+func newTTLProbeManager(*TTLProbeConfig, *dial.Dialer) (*ttlProbeManager, error) {
 	F.Errln("Warning:", errTTLDNotSupported)
 	return &ttlProbeManager{}, nil
 }
