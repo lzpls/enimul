@@ -353,7 +353,7 @@ const (
 	tlsHandshakeTypeClientHello = 0x1
 	tlsExtTypeSNI               = 0x0000
 	tlsExtTypeSupportedVersions = 0x002b
-	tlsExtTypeECH               = 0x00fe
+	tlsExtTypeECH               = 0xfe0d
 )
 
 func parseClientHello(data []byte) (prtVer []byte, sniStart int, sniLen int, isTLS13, hasECH bool, err error) {
