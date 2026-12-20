@@ -464,8 +464,12 @@ func parseClientHello(data []byte) (prtVer []byte, sniStart int, sniLen int, isT
 			if nameType != 0 {
 				return prtVer, sniStart, sniLen, isTLS13, hasECH, E.New("unsupported SNI name type")
 			}
-			nameLen := int(binary.BigEndian.Uint16(data[cursor+1 : cursor+3]))
+			nameLenUint16 := binary.BigEndian.Uint16(data[cursor+1 : cursor+3])
+			if nameLenUint16 == 0 {
+				return prtVer, sniStart, sniLen, isTLS13, hasECH, E.New("SNI name length is 0")
+			}
 			nameStart := cursor + 3
+			nameLen := int(nameLenUint16)
 			nameEnd := nameStart + nameLen
 			if nameEnd > extDataEnd {
 				return prtVer, sniStart, sniLen, isTLS13, hasECH, E.New("SNI name length exceeds extension")
