@@ -44,7 +44,7 @@ func (s *Server) serveSNIProxy(listenAddr string) {
 			} else {
 				tempDelay *= 2
 			}
-			tempDelay = max(1*time.Second, tempDelay)
+			tempDelay = min(1*time.Second, tempDelay)
 			logger.Warn("Accept failed: ", err, "; retrying in ", tempDelay)
 			time.Sleep(tempDelay)
 			continue
